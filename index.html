@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Budget sync trial</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="apple-mobile-web-app-capable" content="yes"><link rel="manifest" href="manifest.json">
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#15173a,#f1f1fb);--mut:light-dark(#5b5e7e,#b0b3d3);--line:light-dark(#dfe0ec,#33365c);--soft:light-dark(#f0f0f8,#1f2144);--link:light-dark(#27318f,#b4bcff)}
+*{box-sizing:border-box;min-width:0}body{margin:0 auto;max-width:480px;padding:18px 18px 60px;background:light-dark(#fff,#12132a);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:26px 0 6px}p{margin:4px 0 10px;color:var(--mut)}
+button,input{font:inherit;min-height:48px;border-radius:12px;width:100%;padding:0 14px}input{border:1.5px solid var(--line);background:none;color:inherit;margin-bottom:10px}
+button{border:0;background:#27318f;color:#fff;font-weight:700;cursor:pointer;margin-bottom:8px}button.s{background:var(--soft);color:var(--link)}button:disabled{opacity:.45}
+label{display:block;font-size:14px;color:var(--mut)}ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+#msg{position:sticky;top:0;background:var(--soft);border-radius:12px;padding:12px 14px;color:var(--ink);z-index:1}[hidden]{display:none}
+</style></head><body>
+<h1>Budget sync trial</h1><p>Pretend entries only. Don’t type real figures here.</p><p id="msg" role="status">Starting…</p>
+<section id="setup" hidden><h2>One-time setup</h2><p>Paste the link from the other phone, or the three values from Google Cloud.</p><label for="lk">Link from the other phone</label><input id="lk" autocomplete="off"><label for="c">Client ID</label><input id="c" autocomplete="off"><label for="k">API key</label><input id="k" autocomplete="off"><label for="p">Project number</label><input id="p" inputmode="numeric" autocomplete="off"><button id="saveSetup">Save</button></section>
+<section id="main" hidden>
+<h2>1. Sign in</h2><button id="signin">Sign in with Google</button>
+<h2>2. Share your file</h2><p>Your phone keeps its own file in your Drive. Let the other person see it.</p><label for="mail">Their Google email</label><input id="mail" type="email" autocomplete="off"><button id="share" class="s">Let them view my file</button>
+<h2>3. Connect their file</h2><p id="peer"></p><button id="pick" class="s">Choose their file</button>
+<h2>4. Add a pretend entry</h2><label for="what">What</label><input id="what" placeholder="Pretend groceries"><label for="amt">Amount</label><input id="amt" inputmode="decimal" placeholder="10"><button id="add" class="s">Save on this phone</button>
+<h2>5. Sync</h2><button id="sync">Sync now</button>
+<h2>On this phone</h2><ul id="mine"></ul><h2>From the other phone</h2><ul id="theirs"></ul>
+<h2>Test report</h2><p>No names, emails or keys are in it.</p><ul id="log"></ul><button id="copy" class="s">Copy the report</button><button id="link" class="s">Copy the link for the other phone</button></section>
+<script src="https://accounts.google.com/gsi/client" async></script><script src="https://apis.google.com/js/api.js" async></script>
+<script>{
+const $=i=>document.getElementById(i),KEY='budget-sync-trial',FILE='shared-budget-trial.json',SCOPE='https://www.googleapis.com/auth/drive.file',API='https://www.googleapis.com/';
+const S={mine:[],theirs:[],log:[],...JSON.parse(localStorage.getItem(KEY)||'{}')};let token='',until=0,busy=false;
+const home=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone?'home-screen app':'browser';
+const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
+const log=t=>{S.log.unshift(new Date().toISOString().slice(0,16).replace('T',' ')+' UTC, '+home()+': '+t);S.log=S.log.slice(0,40);save();draw()};
+const say=t=>{$('msg').textContent=t};
+const rows=(el,a)=>el.replaceChildren(...(a.length?a:[null]).map(e=>{const li=document.createElement('li');for(const t of e===null?['Nothing yet']:typeof e=='string'?[e]:[e.what,e.amt]){const s=document.createElement('span');s.textContent=t;li.append(s)}return li}));
+const draw=()=>{$('setup').hidden=!!S.cfg;$('main').hidden=!S.cfg;rows($('mine'),S.mine);rows($('theirs'),S.theirs);rows($('log'),S.log);$('peer').textContent=S.peer?'Connected.':'Not connected yet. The other person does step 2 first.'};
+/* sign in: the pass lasts about an hour and is kept in memory only */
+const fromLink=x=>{const h=new URLSearchParams(x||'');if(!(h.get('c')&&h.get('k')&&h.get('p')))return false;S.cfg={c:h.get('c'),k:h.get('k'),p:h.get('p')};save();return true};
+const auth=(prompt='')=>new Promise((ok,no)=>{if(token&&Date.now()<until&&!prompt)return ok(token);if(!window.google?.accounts)return no(Error('Google sign-in hasn’t loaded. Check your connection.'));const t0=Date.now();
+google.accounts.oauth2.initTokenClient({client_id:S.cfg.c,scope:SCOPE,prompt,callback:r=>{if(r.error)return no(Error('Google refused sign-in: '+r.error));if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE))return no(Error('Drive access wasn’t ticked. Sign in again and allow it.'));token=r.access_token;until=Date.now()+(r.expires_in-60)*1000;log(`signed in (${Math.round((Date.now()-t0)/1000)} s)`);ok(token)},error_callback:e=>no(Error('Sign-in window problem: '+e.type))}).requestAccessToken()});
+const call=async(path,o={})=>{const r=await fetch(API+path,{...o,headers:{Authorization:'Bearer '+token,...o.headers}});if(r.status==401)token='';if(!r.ok){let m='';try{m=(await r.json()).error?.errors?.[0]?.reason||''}catch{}throw Object.assign(Error(`Drive said ${r.status} ${m}`.trim()),{status:r.status})}return r};
+const find=async()=>(await(await call('drive/v3/files?'+new URLSearchParams({q:`name='${FILE}' and trashed=false`,fields:'files(id,ownedByMe)',orderBy:'createdTime'}))).json()).files;
+const merge=(a,b)=>[...new Map([...a,...b].map(e=>[e.id,e])).values()];
+const read=async id=>{const j=await(await call(`drive/v3/files/${encodeURIComponent(id)}?alt=media`)).json();if(!Array.isArray(j?.entries))throw Error('That isn’t a sync trial file.');return j.entries};
+const own=async files=>{const f=files.find(f=>f.ownedByMe);if(f){S.file=f.id;return}
+S.file=(await(await call('drive/v3/files?fields=id',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:FILE,mimeType:'application/json'})})).json()).id;await write();log('created my file in Drive')};
+const write=()=>call(`upload/drive/v3/files/${encodeURIComponent(S.file)}?uploadType=media`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({v:1,entries:S.mine})});
+/* one sync: send mine, then read theirs */
+const sync=async()=>{const files=await find();const had=!!files.find(f=>f.ownedByMe);await own(files);if(had){S.mine=merge(await read(S.file),S.mine);await write()}save();
+const other=files.find(f=>!f.ownedByMe);if(!S.peer&&other){S.peer=other.id;log('their file was visible WITHOUT choosing it')}
+if(!S.peer){log(`sent ${S.mine.length}; their file is not visible until chosen`);return say('Yours is saved. Now connect their file in step 3.')}
+try{S.theirs=await read(S.peer)}catch(e){if(e.status==404||e.status==403){S.peer='';save();log('lost access to their file ('+e.status+')');throw Error('Can’t open their file. Choose it again in step 3.')}throw e}
+save();log(`synced: sent ${S.mine.length}, received ${S.theirs.length}`);say(`Synced. ${S.theirs.length} from the other phone.`)};
+const pick=()=>new Promise((ok,no)=>{if(!window.gapi)return no(Error('Google’s file chooser hasn’t loaded.'));gapi.load('picker',{onerror:()=>no(Error('Google’s file chooser didn’t load.')),callback:()=>{const g=google.picker,v=new g.DocsView(g.ViewId.DOCS).setOwnedByMe(false).setQuery(FILE).setMode(g.DocsViewMode.LIST);
+new g.PickerBuilder().setAppId(S.cfg.p).setDeveloperKey(S.cfg.k).setOAuthToken(token).addView(v).setTitle('Choose the other person’s file').setCallback(d=>{if(d.action==g.Action.PICKED)ok(d.docs[0].id);if(d.action==g.Action.CANCEL)ok('')}).build().setVisible(true)}})});
+const run=(id,f)=>$(id).onclick=async()=>{if(busy)return;busy=true;$(id).disabled=true;try{await f()}catch(e){say(e.message);log('PROBLEM: '+(navigator.onLine?'':'offline. ')+e.message)}busy=false;$(id).disabled=false;draw()};
+const copy=async(t,m)=>{await navigator.clipboard.writeText(t);say(m)};
+run('signin',async()=>{await auth('select_account');await sync()});
+run('sync',async()=>{say('Syncing…');await auth();await sync()});
+run('share',async()=>{const m=$('mail').value.trim();if(!/^\S+@\S+\.\S+$/.test(m))throw Error('Type their Google email first.');await auth();if(!S.file)await own(await find());await call(`drive/v3/files/${encodeURIComponent(S.file)}/permissions?sendNotificationEmail=false`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:'user',role:'reader',emailAddress:m})});$('mail').value='';log('shared my file, view only');say('Shared. They can look, but not change it.')});
+run('pick',async()=>{await auth();const id=await pick();if(!id)return say('Nothing chosen.');if(id==S.file)throw Error('That’s your own file. Choose the one shared with you.');await read(id);S.peer=id;log('chose their file');await sync()});
+run('add',async()=>{const w=$('what').value.trim(),a=$('amt').value.trim();if(!w||!a)throw Error('Type what it was and an amount.');S.mine.push({id:crypto.randomUUID(),what:w,amt:a});$('what').value=$('amt').value='';log('added an entry'+(navigator.onLine?'':' while offline'));say('Saved on this phone. Tap Sync to send it.')});
+run('saveSetup',async()=>{const l=$('lk').value.trim();if(l){if(!fromLink(l.split('#')[1]))throw Error('That link is missing something. Copy it again from the other phone.');return say('Saved. Sign in next.')}const c=$('c').value.trim(),k=$('k').value.trim(),p=$('p').value.trim();if(!/\.apps\.googleusercontent\.com$/.test(c)||!k||!/^\d+$/.test(p))throw Error('Check the values: the client ID ends in .apps.googleusercontent.com, and the project number is only digits.');S.cfg={c,k,p};save();say('Saved. Sign in next.')});
+run('copy',()=>copy(S.log.join('\n'),'Report copied.'));
+run('link',()=>copy(location.origin+location.pathname+'#'+new URLSearchParams(S.cfg),'Link copied. Send it only to the other person.'));
+if(fromLink(location.hash.slice(1))){history.replaceState(null,'',location.pathname+location.search)}
+draw();say(S.cfg?'Ready. Tap Sign in, or Sync now if you’ve done this before.':'Do the one-time setup below.');
+}</script></body></html>
